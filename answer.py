@@ -67,10 +67,16 @@ def refine_scoped_matches(matches: list[dict], child_by_id: dict, parent_by_id: 
     candidates = list(matches)
     product = str(scope.get("product") or "").strip().casefold()
     if product:
-        candidates = [m for m in candidates if product in " ".join((
-            str((child_by_id.get(m.get("id")) or {}).get("source_file") or ""),
-            str((child_by_id.get(m.get("id")) or {}).get("search_text") or ""),
-        )).casefold()]
+        filtered = []
+        for match in candidates:
+            child = child_by_id.get(match.get("id")) or {}
+            metadata = match.get("metadata") or child.get("metadata") or {}
+            product_value = str(metadata.get("product") or "").casefold()
+            source = str(metadata.get("source_path") or metadata.get("source_file") or child.get("source_file") or "")
+            text = str(metadata.get("search_text") or child.get("search_text") or "")
+            if product_value == product or product in f"{source} {text}".casefold():
+                filtered.append(match)
+        candidates = filtered
 
     versions = scope.get("compare_product_versions")
     one_version = scope.get("product_version")
@@ -78,23 +84,41 @@ def refine_scoped_matches(matches: list[dict], child_by_id: dict, parent_by_id: 
         versions = [one_version]
     if isinstance(versions, list) and versions:
         expected_versions = {normalized_version(value).casefold() for value in versions}
-        candidates = [m for m in candidates if normalized_version(
-            ((child_by_id.get(m.get("id")) or {}).get("metadata") or {}).get("version")
-        ).casefold() in expected_versions]
+        candidates = [
+            match for match in candidates
+            if normalized_version(
+                (match.get("metadata") or {}).get("product_version")
+                or ((child_by_id.get(match.get("id")) or {}).get("metadata") or {}).get("version")
+            ).casefold() in expected_versions
+        ]
 
     error_code = str(scope.get("error_code") or "").strip()
     if error_code:
         # Parent sections may discuss neighboring error codes. Match the code
         # in the retrieved child itself so adjacent procedures do not leak in.
-        candidates = [m for m in candidates if error_code.casefold() in str(
-            (child_by_id.get(m.get("id")) or {}).get("search_text") or ""
-        ).casefold()]
+        code = error_code.casefold()
+        candidates = [
+            match for match in candidates
+            if code in {
+                str(value).casefold()
+                for value in ((match.get("metadata") or {}).get("error_codes") or [])
+            }
+            or code == str((match.get("metadata") or {}).get("error_code") or "").casefold()
+            or code in str(
+                (match.get("metadata") or {}).get("search_text")
+                or (child_by_id.get(match.get("id")) or {}).get("search_text") or ""
+            ).casefold()
+        ]
 
     topic = str(scope.get("policy_topic") or "").casefold()
     if topic == "service_accounts":
-        candidates = [m for m in candidates if "service-account-access" in str(
-            (child_by_id.get(m.get("id")) or {}).get("source_file") or ""
-        ).casefold()]
+        candidates = [
+            match for match in candidates
+            if "service-account-access" in str(
+                (match.get("metadata") or {}).get("source_path")
+                or (child_by_id.get(match.get("id")) or {}).get("source_file") or ""
+            ).casefold()
+        ]
     return candidates
 
 
@@ -157,8 +181,10 @@ def retrieve_context(question: str, api_key: str, top_k: int, scope: dict | None
     if not year.isdigit() and year:
         raise ValueError("Effective year must be a four-digit year, such as 2026.")
 
-    children = load_list(retrieve.CHILD_PATH)
-    parents = load_list(retrieve.PARENT_PATH)
+    # Local processing artifacts are used when available. A hosted deployment
+    # can instead use the source text and parent IDs stored in Pinecone metadata.
+    children = load_list(retrieve.CHILD_PATH) if retrieve.CHILD_PATH.is_file() else []
+    parents = load_list(retrieve.PARENT_PATH) if retrieve.PARENT_PATH.is_file() else []
     child_by_id = {item.get("chunk_id"): item for item in children}
     parent_by_id = {item.get("parent_id"): item for item in parents}
     if len(child_by_id) != len(children) or len(parent_by_id) != len(parents):
@@ -267,18 +293,22 @@ def retrieve_context(question: str, api_key: str, top_k: int, scope: dict | None
     passages = []
     seen_parent_ids = set()
     for match in matches:
-        child = child_by_id.get(match.get("id"))
-        if not child:
-            continue
-        parent_id = child.get("parent_id", "")
-        parent = parent_by_id.get(parent_id)
-        if not parent:
+        metadata = match.get("metadata") or {}
+        child = child_by_id.get(match.get("id")) or {}
+        parent_id = child.get("parent_id") or metadata.get("parent_id") or ""
+        parent = parent_by_id.get(parent_id) or {}
+        child_text = (child.get("search_text") or metadata.get("search_text") or metadata.get("original_text") or "").strip()
+        parent_text = (parent.get("original_text") or metadata.get("original_text") or child_text).strip()
+        if not parent_id or not child_text:
             continue
         if parent_id in seen_parent_ids:
             continue
-        source = child.get("source_file") or parent.get("source_file") or "Unknown source"
-        page_start = child.get("page_start", parent.get("page_start"))
-        page_end = child.get("page_end", parent.get("page_end", page_start))
+        source = (
+            child.get("source_file") or parent.get("source_file")
+            or metadata.get("source_path") or metadata.get("source_file") or "Unknown source"
+        )
+        page_start = child.get("page_start", parent.get("page_start", metadata.get("page")))
+        page_end = child.get("page_end", parent.get("page_end", metadata.get("page_end", page_start)))
         page_label = str(page_start) if page_start == page_end else f"{page_start}-{page_end}"
         passages.append({
             "ref": len(passages) + 1,
@@ -287,8 +317,9 @@ def retrieve_context(question: str, api_key: str, top_k: int, scope: dict | None
             "parent_id": parent_id,
             "source": source,
             "pages": page_label,
-            "child_text": (child.get("search_text") or "").strip(),
-            "parent_text": (parent.get("original_text") or "").strip(),
+            "child_text": child_text,
+            "parent_text": parent_text,
+            "parent_context_available": bool(parent.get("original_text")),
         })
         seen_parent_ids.add(parent_id)
         if len(passages) >= top_k:
@@ -304,9 +335,10 @@ def format_evidence(passages: list[dict]) -> tuple[str, list[dict]]:
         block = (
             f"[{item['ref']}] Source: {item['source']} (pages {item['pages']}); "
             f"similarity {item['score']:.4f}\n"
-            f"Matched child passage:\n{item['child_text']}\n"
-            f"Parent context:\n{item['parent_text']}"
+            f"Source passage:\n{item['child_text']}"
         )
+        if item.get("parent_context_available"):
+            block += f"\nParent context:\n{item['parent_text']}"
         if used + len(block) > MAX_CONTEXT_CHARS:
             break
         blocks.append(block)
