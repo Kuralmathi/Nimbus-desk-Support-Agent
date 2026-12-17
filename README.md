@@ -7,7 +7,7 @@ A public document question-answering demo built with Streamlit, Pinecone, and a 
 - Embeds questions locally with `sentence-transformers/paraphrase-MiniLM-L6-v2` (384 dimensions).
 - Searches the existing `nimbusdesk-mini-project` Pinecone index using available region, document type, plan, year, product, version, and error-code filters.
 - Uses the matched source text stored in Pinecone metadata. The hosted app does not require the local PDF files or generated child/parent JSON files.
-- Sends the question and selected passages to Groq's `openai/gpt-oss-20b` model to draft a grounded answer with citations.
+- Sends the question and selected passages to Groq's `openai/gpt-oss-20b` model through Groq's official Python client to draft a grounded answer with citations.
 
 Pinecone is read-only in this app. Groq limits and model availability can change. The model provider receives each question and the retrieved passages. The app is public; do not enter confidential or personal information, and publish the document corpus only if you have permission.
 

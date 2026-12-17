@@ -2,14 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
-import sys
 from contextlib import redirect_stdout
 from io import StringIO
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
 
 import streamlit as st
 
@@ -17,7 +13,6 @@ import answer as answer_engine
 import retrieve
 
 
-GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
 MAX_QUESTION_CHARS = 5000
 
@@ -107,36 +102,35 @@ def call_groq(question: str, evidence: str, cross_year: bool, api_key: str, mode
         "Write a grounded answer using only the exact citation labels shown. If the evidence cannot "
         "answer the question, say what is missing instead of guessing."
     )
-    payload = json.dumps({
-        "model": model,
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": prompt},
-        ],
-        "max_completion_tokens": 1200,
-    }).encode("utf-8")
-    request = Request(
-        GROQ_ENDPOINT,
-        data=payload,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        },
-        method="POST",
-    )
     try:
-        with urlopen(request, timeout=120) as response:
-            result = json.loads(response.read().decode("utf-8"))
-    except HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:1200]
-        if exc.code == 429:
-            raise RuntimeError("The hosted model's free-tier limit was reached. Try again later.") from None
-        raise RuntimeError(f"Hosted model returned HTTP {exc.code}: {detail}") from None
-    except URLError as exc:
-        raise RuntimeError(f"Could not reach the hosted answer model: {exc.reason}") from None
-    choices = result.get("choices") or []
-    answer_text = str((choices[0].get("message") or {}).get("content") or "").strip() if choices else ""
+        from groq import APIConnectionError, APIStatusError, Groq
+
+        client = Groq(api_key=api_key, timeout=120, max_retries=0)
+        result = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ],
+            max_completion_tokens=1200,
+        )
+    except ImportError as exc:
+        raise RuntimeError("The Groq client is missing. Redeploy after installing requirements.txt.") from exc
+    except APIStatusError as exc:
+        detail = exc.response.text[:1200] if exc.response is not None else str(exc)
+        if exc.status_code == 429:
+            raise RuntimeError("The hosted model's rate limit was reached. Try again later.") from None
+        if exc.status_code == 403 and "1010" in detail:
+            raise RuntimeError(
+                "Groq's Cloudflare security check denied this request (Error 1010). "
+                "The app now uses Groq's official Python client. If the error continues after redeploying, "
+                "contact Groq support and include the Cloudflare Ray ID shown in the error."
+            ) from None
+        raise RuntimeError(f"Hosted model returned HTTP {exc.status_code}: {detail}") from None
+    except APIConnectionError as exc:
+        raise RuntimeError(f"Could not connect to Groq: {exc}") from None
+    choices = result.choices or []
+    answer_text = str(choices[0].message.content or "").strip() if choices else ""
     answer_text = re.sub(r"\s*\[n\]", "", answer_text, flags=re.IGNORECASE)
     if not answer_text:
         raise RuntimeError("The hosted answer model returned an empty response.")
