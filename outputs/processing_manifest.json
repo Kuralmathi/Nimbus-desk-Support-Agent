@@ -1,0 +1,80 @@
+{
+  "documents_processed": 27,
+  "approved_documents": 27,
+  "quarantined_documents": 3,
+  "parent_count": 326,
+  "child_count": 895,
+  "embedding_model": "sentence-transformers/paraphrase-MiniLM-L6-v2",
+  "embedding_dimension": 384,
+  "semantic_similarity_threshold": 0.4,
+  "parent_token_limit": 512,
+  "child_token_limit": 128,
+  "table_policy": "split by rows and repeat first row as header",
+  "quarantine_excluded_from_children": true,
+  "parent_links_valid": true,
+  "oversized_children": 0,
+  "errors": [],
+  "block_type_counts": {
+    "heading": 311,
+    "text": 497,
+    "table": 87
+  },
+  "requirement_scope": {
+    "brief_expected_corpus": {
+      "pdf_count": 6,
+      "categories": {
+        "access_policies": 2,
+        "service_agreements": 2,
+        "support_guides": 1,
+        "poisoned_or_non_governing_memo": 1
+      }
+    },
+    "processed_corpus": {
+      "pdf_count": 30,
+      "approved_documents": 27,
+      "quarantined_documents": 3,
+      "parent_chunks": 326,
+      "child_chunks": 895
+    },
+    "relationship": "The supplied project corpus is expanded beyond the six-PDF brief. The 27 approved documents were indexed; 3 quarantined documents were excluded. This is a documented scope expansion, not a claim that the six-PDF brief and 30-PDF corpus are identical.",
+    "notebook_deliverable": "Excluded per user direction."
+  },
+  "vector_index": {
+    "name": "nimbusdesk-mini-project",
+    "metric": "cosine",
+    "namespace": "",
+    "indexed_vectors": 895,
+    "metadata_refresh_pending_user_command": true
+  },
+  "planned_pinecone_metadata_fields": [
+    "chunk_id",
+    "parent_id",
+    "source_path",
+    "source_file",
+    "page",
+    "page_end",
+    "original_text",
+    "search_text",
+    "document_type",
+    "document_version",
+    "effective_year",
+    "region",
+    "plan",
+    "product",
+    "product_version",
+    "error_code",
+    "error_codes",
+    "approval_status"
+  ],
+  "retrieval_evaluation_baseline": {
+    "questions": 50,
+    "top_k": 50,
+    "evidence_scored": 48,
+    "evidence_hits": 47,
+    "clarification_cases": 1,
+    "clarification_successes": 1,
+    "answer_generation_evaluated": false,
+    "note": "Historical baseline before the metadata refresh; rerun evaluation after applying refreshed metadata."
+  }
+}
+
